@@ -5,7 +5,7 @@ namespace PanelPilot;
 // FE / F1 / EF (EEPROM/flash) and 0C (save) are deliberately absent: never add them.
 static class Ddc
 {
-    public static readonly HashSet<byte> Allowed = new() { 0x10, 0x12, 0x60, 0x62, 0x8D, 0xDC, 0xEC, 0xEE, 0xF6 };
+    public static readonly HashSet<byte> Allowed = new() { 0x10, 0x12, 0x60, 0x62, 0x8D, 0xDC, 0xEC, 0xEE, 0xF6, 0x14, 0x72, 0x8A, 0x16, 0x18, 0x1A };
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct PM { public IntPtr h; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string d; }

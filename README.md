@@ -4,12 +4,16 @@ A small Windows tray app for the **ASUS ROG Swift PG42UQ** monitor. It changes t
 
 - **Input:** switch between DisplayPort and HDMI 1 to 4.
 - **Picture mode:** all 8 GameVisual modes: Scenery, Racing, Cinema, RTS/RPG, FPS, sRGB, MOBA, User.
-- **Brightness and contrast:** adjust each one.
+- **Profiles:** one click applies a saved set of picture settings. It comes with Desktop, Accurate (sRGB), Gaming, Movie and Night; "Save current" adds your own, and right-click a profile to update or delete it. Saved in `%APPDATA%\PanelPilot\profiles.json`. Profiles never change the input.
+- **Brightness, contrast, color temperature, gamma, saturation, and red/green/blue gain.**
+- **Status line:** live refresh rate and panel hours (the monitor's usage counter, useful on an OLED).
 - **Sound:** volume and mute.
 - **GamePlus:** crosshair, FPS counter and timer.
 - **Deskflow switch (optional):** turns keyboard and mouse sharing on or off. With Deskflow's enter/exit commands, the monitor input follows the mouse between two computers.
 
-Left-click the tray icon to open the panel. Right-click it for quick input switching.
+Left-click the tray icon to open the panel. Right-click it to switch inputs and profiles.
+
+To apply a profile from a shortcut or scheduled task, run `PanelPilot.exe --apply "Night"`. The monitor's readback goes to `%TEMP%\PanelPilot-apply.txt`.
 
 ## Requirements
 
@@ -32,7 +36,7 @@ Copy `settings.example.json` next to `PanelPilot.exe` and rename it `settings.js
 
 ## Safety
 
-The app writes only to an allow-list of VCP codes: `10 12 60 62 8D DC EC EE F6` (see `Ddc.cs`). It never writes the factory, flash or EEPROM codes (`FE`, `F1`, `EF`, `0C`). The firmware research linked below calls those codes risky to the panel.
+The app writes only to an allow-list of VCP codes: `10 12 14 16 18 1A 60 62 72 8A 8D DC EC EE F6` (see `Ddc.cs`). It never writes the factory, flash or EEPROM codes (`FE`, `F1`, `EF`, `0C`). The firmware research linked below calls those codes risky to the panel.
 
 ## VCP codes measured on the PG42UQ (firmware V040)
 
@@ -41,12 +45,19 @@ The app writes only to an allow-list of VCP codes: `10 12 60 62 8D DC EC EE F6` 
 | 60 | Input | DP 0F, HDMI1 11, HDMI2 12, HDMI3 53, HDMI4 54 |
 | DC | GameVisual | Scenery 0B, Racing 11, Cinema 03, RTS/RPG 12, FPS 13, sRGB 0D, MOBA 14, User 0E (reads 20 in PIP/PBP) |
 | 10 / 12 | Brightness / contrast | 0-100 |
+| 14 | Color temperature | 4000K 03, 5000K 04, 6500K 05, 7500K 06, 8200K 07, 9300K 08, 10000K 09, User 0B |
+| 72 | Gamma | 1.8 50, 2.0 64, 2.2 78, 2.4 8C, 2.6 A0 |
+| 8A | Saturation | 0-100 |
+| 16 / 18 / 1A | Red / green / blue gain | 0-100 (setting one switches 14 to User) |
+| AE / C0 | Refresh rate / panel hours (read only) | Hz x 100 / hours |
 | 62 / 8D | Volume / mute | 0-100 / 1 mute, 2 unmute |
 | EC | Crosshair | 0 off, 06-0B styles 1-6 |
 | F6 | FPS counter | 0 off, 1, 2 |
 | EE | Timer | 00 off, 1E/28/32/3C/5A = 30/40/50/60/90 min |
 
-Picture modes are locked while PIP/PBP is on; the panel says so. Each mode keeps its own brightness.
+Picture modes are locked while PIP/PBP is on; the panel says so. Each mode keeps its own brightness. sRGB mode locks color temperature and gamma.
+
+The default profiles are sensible starting points, not a calibration: no colorimeter was used.
 
 ## Credits
 

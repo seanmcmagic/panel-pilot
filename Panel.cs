@@ -21,6 +21,15 @@ sealed class TrayContext : ApplicationContext
             int c = code;
             tray.ContextMenuStrip.Items.Add("Switch to " + PanelForm.Cfg.NameFor(c, port), null, (_, _) => Ddc.Set(0x60, (uint)c));
         }
+        var profMenu = new ToolStripMenuItem("Profiles");
+        profMenu.DropDownItems.Add("(none)");
+        profMenu.DropDownOpening += (_, _) =>
+        {
+            profMenu.DropDownItems.Clear();
+            foreach (var p in Profiles.Load()) { var prof = p; profMenu.DropDownItems.Add(p.Name, null, (_, _) => Task.Run(() => Profiles.Apply(prof))); }
+        };
+        tray.ContextMenuStrip.Items.Add(new ToolStripSeparator());
+        tray.ContextMenuStrip.Items.Add(profMenu);
         tray.ContextMenuStrip.Items.Add(new ToolStripSeparator());
         tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => { tray.Visible = false; Application.Exit(); });
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) panel.Toggle(); };
@@ -48,6 +57,16 @@ sealed class PanelForm : Form
     static readonly int[] ModeCodes = { 0x0B, 0x11, 0x03, 0x12, 0x13, 0x0D, 0x14, 0x0E };
     CheckBox mute;
     Label pictureModeNote;
+    ComboBox colorTemp, gamma;
+    TrackBar saturation, redGain, greenGain, blueGain;
+    Label saturationVal, redVal, greenVal, blueVal;
+    FlowLayoutPanel profileGrid;
+    List<Profile> profiles = Profiles.Load();
+    // VCP 14 (MCCS colour preset) and 72 (gamma, value = gamma x 100 - 100), as listed by the monitor.
+    static readonly string[] TempNames = { "4000K", "5000K", "6500K", "7500K", "8200K", "9300K", "10000K", "User" };
+    static readonly int[] TempCodes = { 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0B };
+    static readonly string[] GammaNames = { "1.8", "2.0", "2.2", "2.4", "2.6" };
+    static readonly int[] GammaCodes = { 0x50, 0x64, 0x78, 0x8C, 0xA0 };
     Button deskflowBtn; Label deskflowLbl;
     bool loading;
 
@@ -62,6 +81,11 @@ sealed class PanelForm : Form
         var title = new Label { Text = "PG42UQ", Font = new Font("Segoe UI Semibold", 13f), AutoSize = true, ForeColor = Text1 };
         body.Controls.Add(title);
         body.Controls.Add(status);
+
+        body.Controls.Add(Section("Profiles"));
+        profileGrid = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(340, 0), Margin = new Padding(0) };
+        body.Controls.Add(profileGrid);
+        BuildProfileButtons();
 
         body.Controls.Add(Section("Input"));
         var grid = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(340, 0), Margin = new Padding(0) };
@@ -86,6 +110,13 @@ sealed class PanelForm : Form
         body.Controls.Add(pictureModeNote);
         (bright, brightVal) = Slider("Brightness", 0x10);
         (contrast, contrastVal) = Slider("Contrast", 0x12);
+        colorTemp = Combo("Color temp", TempNames, i => SetAndRefresh(0x14, TempCodes[i]));
+        gamma = Combo("Gamma", GammaNames, i => SetAndRefresh(0x72, GammaCodes[i]));
+        (saturation, saturationVal) = Slider("Saturation", 0x8A);
+        (redGain, redVal) = Slider("Red", 0x16);
+        (greenGain, greenVal) = Slider("Green", 0x18);
+        (blueGain, blueVal) = Slider("Blue", 0x1A);
+        body.Controls.Add(new Label { Text = "Red, green and blue switch Color temp to User.", AutoSize = true, ForeColor = Text2, Font = new Font("Segoe UI", 8.5f) });
 
         body.Controls.Add(Section("Sound"));
         (volume, volumeVal) = Slider("Volume", 0x62);
@@ -126,7 +157,7 @@ sealed class PanelForm : Form
         Task.Run(() =>
         {
             var v = new Dictionary<byte, int?>();
-            foreach (byte c in new byte[] { 0x60, 0xDC, 0x10, 0x12, 0x62, 0x8D, 0xEC, 0xF6, 0xEE }) v[c] = Ddc.Get(c);
+            foreach (byte c in new byte[] { 0x60, 0xDC, 0x10, 0x12, 0x14, 0x72, 0x8A, 0x16, 0x18, 0x1A, 0x62, 0x8D, 0xEC, 0xF6, 0xEE, 0xAE, 0xC0 }) v[c] = Ddc.Get(c);
             BeginInvoke(() =>
             {
                 loading = true;
@@ -136,14 +167,70 @@ sealed class PanelForm : Form
                 pictureMode.SelectedIndex = mi;
                 pictureModeNote.Visible = v[0xDC] == 0x20;
                 SetSlider(bright, brightVal, v[0x10]); SetSlider(contrast, contrastVal, v[0x12]); SetSlider(volume, volumeVal, v[0x62]);
+                SetSlider(saturation, saturationVal, v[0x8A]);
+                SetSlider(redGain, redVal, v[0x16]); SetSlider(greenGain, greenVal, v[0x18]); SetSlider(blueGain, blueVal, v[0x1A]);
+                colorTemp.SelectedIndex = v[0x14] is int ct ? Array.IndexOf(TempCodes, ct) : -1;
+                gamma.SelectedIndex = v[0x72] is int g ? Array.IndexOf(GammaCodes, g) : -1;
+                string extra = "";
+                if (v[0xAE] is int hz && hz > 0) extra += $" · {hz / 100.0:0} Hz";
+                if (v[0xC0] is int hrs) extra += $" · panel {hrs:N0} h";
                 if (v[0x8D] is int m) mute.Checked = m == 1;
                 if (v[0xEC] is int ch) crosshair.SelectedIndex = ch >= 6 && ch <= 0x0B ? ch - 5 : 0;
                 if (v[0xF6] is int f && f <= 2) fps.SelectedIndex = f;
                 if (v[0xEE] is int t) timer.SelectedIndex = Math.Max(0, Array.IndexOf(new[] { 0x00, 0x1E, 0x28, 0x32, 0x3C, 0x5A }, t));
                 loading = false;
-                status.Text = v[0x60] is null ? "Monitor not answering" : "Connected";
+                status.Text = v[0x60] is null ? "Monitor not answering" : "Connected" + extra;
             });
         });
+    }
+
+    bool SetAndRefresh(byte code, int value)
+    {
+        bool ok = Ddc.Set(code, (uint)value);
+        if (ok) { Thread.Sleep(300); BeginInvoke(Refresh_); }
+        return ok;
+    }
+
+    void BuildProfileButtons()
+    {
+        profileGrid.SuspendLayout();
+        profileGrid.Controls.Clear();
+        foreach (var p in profiles)
+        {
+            var prof = p;
+            var b = MakeButton(p.Name, 104, 32);
+            b.Click += (_, _) =>
+            {
+                status.Text = $"Applying {prof.Name}…";
+                Task.Run(() =>
+                {
+                    var (ok, tried) = Profiles.Apply(prof);
+                    BeginInvoke(() => { Refresh_(); if (ok < tried) status.Text = $"{prof.Name}: {ok} of {tried} settings applied (this mode locks the rest)"; });
+                });
+            };
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Update to current settings", null, (_, _) => Task.Run(() =>
+            {
+                var cur = Profiles.Capture(prof.Name);
+                BeginInvoke(() => { prof.Values = cur.Values; Profiles.Save(profiles); status.Text = $"{prof.Name} updated"; });
+            }));
+            menu.Items.Add("Delete", null, (_, _) => { profiles.Remove(prof); Profiles.Save(profiles); BuildProfileButtons(); });
+            b.ContextMenuStrip = menu;
+            profileGrid.Controls.Add(b);
+        }
+        var add = MakeButton("+ Save current", 104, 32);
+        add.ForeColor = Text2;
+        add.Click += (_, _) =>
+        {
+            string name = $"Profile {profiles.Count + 1}";
+            Task.Run(() =>
+            {
+                var cur = Profiles.Capture(name);
+                BeginInvoke(() => { profiles.Add(cur); Profiles.Save(profiles); BuildProfileButtons(); status.Text = $"Saved as {name} (right-click a profile to update or delete it)"; });
+            });
+        };
+        profileGrid.Controls.Add(add);
+        profileGrid.ResumeLayout();
     }
 
     void MarkInput(int code)
