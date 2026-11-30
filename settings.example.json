@@ -1,0 +1,8 @@
+{
+  // Optional. Copy next to PanelPilot.exe as settings.json. Every field may be left out.
+  // Names for the input buttons, keyed by VCP 0x60 code: 0F DisplayPort, 11 HDMI 1, 12 HDMI 2, 53 HDMI 3, 54 HDMI 4.
+  "inputNames": { "0F": "PC", "54": "Mac mini" },
+  // Shows a Deskflow on/off switch when both files exist.
+  "deskflowExe": "C:\Program Files\Deskflow\deskflow-core.exe",
+  "deskflowConfig": "C:\path\to\Deskflow.conf"
+}
