@@ -55,7 +55,7 @@ The app writes only to an allow-list of VCP codes: `10 12 14 16 18 1A 60 62 72 8
 | F6 | FPS counter | 0 off, 1, 2 |
 | EE | Timer | 00 off, 1E/28/32/3C/5A = 30/40/50/60/90 min |
 
-Picture modes are locked while PIP/PBP is on; the panel says so. Each mode keeps its own brightness. sRGB mode locks color temperature and gamma.
+Picture modes are locked while PIP/PBP is on; the panel says so. Each mode keeps its own brightness. Some modes lock some settings; a profile reports how many it could apply.
 
 The default profiles are sensible starting points, not a calibration: no colorimeter was used.
 
