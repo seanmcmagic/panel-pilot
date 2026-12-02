@@ -122,6 +122,8 @@ sealed class PanelForm : Form
         pictureModeNote = new Label { Text = "Picture modes are locked while PIP/PBP is on.", AutoSize = true, ForeColor = Text2, Font = new Font("Segoe UI", 8.5f), Visible = false };
         body.Controls.Add(pictureModeNote);
         (bright, brightVal) = Slider("Brightness", 0x10);
+        lockNote = new Label { AutoSize = true, ForeColor = Color.FromArgb(240, 190, 90), MaximumSize = new Size(S(330), 0), Font = new Font("Segoe UI", 8.5f), Visible = false };
+        body.Controls.Add(lockNote);
         (contrast, contrastVal) = Slider("Contrast", 0x12);
         colorTemp = Combo("Color temp", TempNames, i => SetAndRefresh(0x14, TempCodes[i]));
         gamma = Combo("Gamma", GammaNames, i => SetAndRefresh(0x72, GammaCodes[i]));
@@ -147,6 +149,7 @@ sealed class PanelForm : Form
         // Second column: automatic behaviour, OLED care, map settings, Deskflow.
         body = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = P(8, 16, 16, 16), BackColor = Bg };
         root.Controls.Add(body);
+        BuildMonitorSection();
         BuildAutoSection();
         BuildOledSection();
         body.Controls.Add(Section("Monitor menu"));
@@ -166,9 +169,32 @@ sealed class PanelForm : Form
         body.Controls.Add(new Label { Text = "Moving the mouse off the screen edge switches the monitor input.", AutoSize = true, ForeColor = Text2, MaximumSize = new Size(S(330), 0), Font = new Font("Segoe UI", 8.5f) });
     }
 
+    CheckBox adaptiveSync, powerLight, powerSaving; Label monitorRead, lockNote;
     CheckBox appOn, dimOn; FlowLayoutPanel ruleList; ComboBox defaultProf, dimAfter, dimTo; Label cleanLbl, noteLbl; Button cleanBtn;
     static readonly int[] DimAfterVals = { 2, 5, 10, 15, 30 }, DimToVals = { 0, 10, 20, 30 };
     int? panelHours;
+
+    void BuildMonitorSection()
+    {
+        body.Controls.Add(Section("Monitor"));
+        CheckBox Switch(string text, byte code, uint on, uint off)
+        {
+            var cb = new CheckBox { Text = text, AutoSize = true, ForeColor = Text1 };
+            cb.CheckedChanged += (_, _) =>
+            {
+                if (loading) return;
+                uint v = cb.Checked ? on : off;
+                Run(() => Ddc.Set(code, v), () => Task.Delay(2500).ContinueWith(_ => BeginInvoke(Refresh_)));   // readback lags ~2 s
+            };
+            body.Controls.Add(cb);
+            return cb;
+        }
+        adaptiveSync = Switch("Adaptive-Sync (G-SYNC Compatible)", 0xE6, 1, 0);
+        powerLight = Switch("Power light", 0xEA, 1, 0);
+        powerSaving = Switch("Power Saving mode", 0xFC, 1, 0);
+        monitorRead = new Label { AutoSize = true, ForeColor = Text2, MaximumSize = new Size(S(330), 0), Font = new Font("Segoe UI", 8.5f), Margin = P(0, 4, 0, 0) };
+        body.Controls.Add(monitorRead);
+    }
 
     void BuildAutoSection()
     {
@@ -301,7 +327,7 @@ sealed class PanelForm : Form
         Task.Run(() =>
         {
             var v = new Dictionary<byte, int?>();
-            foreach (byte c in new byte[] { 0x60, 0xDC, 0x10, 0x12, 0x14, 0x72, 0x8A, 0x16, 0x18, 0x1A, 0x62, 0x8D, 0xEC, 0xF6, 0xEE, 0xAE, 0xC0 }) v[c] = Ddc.Get(c);
+            foreach (byte c in new byte[] { 0x60, 0xDC, 0x10, 0x12, 0x14, 0x72, 0x8A, 0x16, 0x18, 0x1A, 0x62, 0x8D, 0xEC, 0xF6, 0xEE, 0xAE, 0xC0, 0xE6, 0xEA, 0xFC, 0xEF, 0xF0 }) v[c] = Ddc.Get(c);
             BeginInvoke(() =>
             {
                 loading = true;
@@ -322,6 +348,18 @@ sealed class PanelForm : Form
                 if (v[0xEC] is int ch) crosshair.SelectedIndex = ch >= 6 && ch <= 0x0B ? ch - 5 : 0;
                 if (v[0xF6] is int f && f <= 2) fps.SelectedIndex = f;
                 if (v[0xEE] is int t) timer.SelectedIndex = Math.Max(0, Array.IndexOf(new[] { 0x00, 0x1E, 0x28, 0x32, 0x3C, 0x5A }, t));
+                if (v[0xE6] is int as_) adaptiveSync.Checked = as_ == 1;
+                if (v[0xEA] is int pl) powerLight.Checked = pl == 1;
+                if (v[0xFC] is int ps) powerSaving.Checked = ps == 1;
+                string sb = v[0xEF] switch { 0 => "Off", 1 => "Level 1", 2 => "Level 2", 3 => "Level 3", 0xFF => "Dynamic", null => "?", _ => "?" };
+                string bl = v[0xF0] switch { 0 => "Off", int n => $"Level {n}", null => "?" };
+                monitorRead.Text = $"Shadow Boost: {sb} · Blue Light Filter: {bl}. Change these two in the monitor's menu.";
+                var locks = new List<string>();
+                if (v[0xFC] == 1) locks.Add("Power Saving mode locks brightness, picture mode and 138 Hz");
+                else if (v[0x10] == 0) locks.Add("Brightness reads 0: Uniform Brightness is probably on, which locks it");
+                if (v[0xF0] is int f0 && f0 > 0) locks.Add("Blue Light Filter is on, so the monitor keeps Racing mode");
+                lockNote.Text = string.Join(". ", locks) + (locks.Count > 0 ? "." : "");
+                lockNote.Visible = locks.Count > 0;
                 loading = false;
                 status.Text = v[0x60] is null ? "Monitor not answering" : "Connected" + extra;
             });

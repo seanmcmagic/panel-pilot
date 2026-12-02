@@ -7,6 +7,7 @@ A small Windows tray app for the **ASUS ROG Swift PG42UQ** monitor. It changes t
 - **Profiles:** one click applies a saved set of picture settings. It comes with Desktop, Accurate (sRGB), Gaming, Movie and Night; "Save current" adds your own, and right-click a profile to update or delete it. Saved in `%APPDATA%\PanelPilot\profiles.json`. Profiles never change the input.
 - **Brightness, contrast, color temperature, gamma, saturation, and red/green/blue gain.**
 - **Status line:** live refresh rate and panel hours (the monitor's usage counter, useful on an OLED).
+- **Monitor switches:** Adaptive-Sync, the power light and Power Saving mode. The panel also shows Shadow Boost and the Blue Light Filter level (read only), and says when brightness is locked by Uniform Brightness or Power Saving. Profiles set the power light (Night turns it off).
 - **Sound:** volume and mute.
 - **GamePlus:** crosshair, FPS counter and timer.
 - **Deskflow switch (optional):** turns keyboard and mouse sharing on or off. With Deskflow's enter/exit commands, the monitor input follows the mouse between two computers.
@@ -43,7 +44,7 @@ Copy `settings.example.json` next to `PanelPilot.exe` and rename it `settings.js
 
 ## Safety
 
-The app writes only to an allow-list of VCP codes: `10 12 14 16 18 1A 60 62 72 8A 8D DC EC EE F6` (see `Ddc.cs`). It never writes the factory, flash or EEPROM codes (`FE`, `F1`, `EF`, `0C`). The firmware research linked below calls those codes risky to the panel.
+The app writes only to an allow-list of VCP codes: `10 12 14 16 18 1A 60 62 72 8A 8D DC E6 EA EC EE F6 FC` (see `Ddc.cs`). It never writes the factory, flash or EEPROM codes (`FE`, `F1`, `EF`, `0C`). The firmware research linked below calls those codes risky to the panel.
 
 ## VCP codes measured on the PG42UQ (firmware V040)
 
@@ -60,7 +61,14 @@ The app writes only to an allow-list of VCP codes: `10 12 14 16 18 1A 60 62 72 8
 | 62 / 8D | Volume / mute | 0-100 / 1 mute, 2 unmute |
 | EC | Crosshair | 0 off, 06-0B styles 1-6 |
 | F6 | FPS counter | 0 off, 1, 2 |
+| E6 | Adaptive-Sync | 0 off, 1 on |
+| EA | Power light | 0 off, 1 on |
+| FC | Power setting | 0 Standard, 1 Power Saving (locks brightness 20, 6500K, 120 Hz, Racing) |
+| EF | Shadow Boost (read only) | 0 off, 1-3 levels, FF Dynamic |
+| F0 | Blue Light Filter (read only) | 0 off, 1, 2 ...; turning it on switches the mode to Racing |
 | EE | Timer | 00 off, 1E/28/32/3C/5A = 30/40/50/60/90 min |
+
+No DDC code of their own (MEASURED): Uniform Brightness (brightness then reads 0), Overclocking (shows as the refresh rate, 120 or 138 Hz), Display Color Space, Screen Saver, HDMI CEC, Screen Move, Adjust Logo Brightness.
 
 Picture modes are locked while PIP/PBP is on; the panel says so. Each mode keeps its own brightness. Some modes lock some settings; a profile reports how many it could apply.
 

@@ -4,8 +4,8 @@
 import AppKit
 
 let betterDisplay = "/Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay"
-let allowed: Set<Int> = [0x10, 0x12, 0x14, 0x60, 0x72, 0x8A, 0xDC]
-let applyOrder = [0xDC, 0x14, 0x72, 0x8A, 0x10, 0x12]            // same order as the PC app
+let allowed: Set<Int> = [0x10, 0x12, 0x14, 0x60, 0x72, 0x8A, 0xDC, 0xEA]   // EA = power light
+let applyOrder = [0xDC, 0x14, 0x72, 0x8A, 0x10, 0x12, 0xEA]            // same order as the PC app
 let inputs: [(String, Int)] = [("PC (DisplayPort)", 0x0F), ("Mac mini (HDMI 4)", 0x54)]
 let profilesURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/PanelPilot/profiles.json")
