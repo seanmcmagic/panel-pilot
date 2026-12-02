@@ -6,6 +6,7 @@ sealed class TrayContext : ApplicationContext
 {
     readonly NotifyIcon tray;
     readonly PanelForm panel = new();
+    readonly System.Windows.Forms.Timer autoTimer = new() { Interval = 3000 };
 
     public TrayContext()
     {
@@ -31,7 +32,11 @@ sealed class TrayContext : ApplicationContext
         tray.ContextMenuStrip.Items.Add(new ToolStripSeparator());
         tray.ContextMenuStrip.Items.Add(profMenu);
         tray.ContextMenuStrip.Items.Add(new ToolStripSeparator());
-        tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => { tray.Visible = false; Application.Exit(); });
+        tray.ContextMenuStrip.Items.Add("Map settings…", null, (_, _) => new MapperForm().Show());
+        tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => { autoTimer.Stop(); PanelForm.Engine.RestoreNow(); tray.Visible = false; Application.Exit(); });
+        autoTimer.Tick += (_, _) => Task.Run(PanelForm.Engine.Tick);
+        autoTimer.Start();
+        PanelForm.Engine.Changed += () => { var n = PanelForm.Engine.LastNote; panel.BeginInvoke(() => panel.ShowNote(n)); };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) panel.Toggle(); };
     }
 }
@@ -43,10 +48,18 @@ sealed class PanelForm : Form
         Accent = Color.FromArgb(220, 60, 70);
 
     public static readonly Settings Cfg = Settings.Load();
+    public static readonly AutoEngine Engine = new();
+    // Sizes below are written for 96 DPI. Fonts scale with the display setting by themselves, fixed pixel sizes don't,
+    // so at 200% the text outgrew its boxes (2026-12-01, Sean's screenshot). S() scales a 96-DPI size to this screen.
+    static readonly float K = GetScale();
+    static float GetScale() { using var g = Graphics.FromHwnd(IntPtr.Zero); return g.DpiX / 96f; }
+    public static int S(int px) => (int)Math.Round(px * K);
+    static Padding P(int l, int t, int r, int b) => new(S(l), S(t), S(r), S(b));
     // VCP 0x60 input codes on the PG42UQ.
     public static readonly (int code, string port)[] Inputs = { (0x0F, "DisplayPort"), (0x11, "HDMI 1"), (0x12, "HDMI 2"), (0x53, "HDMI 3"), (0x54, "HDMI 4") };
 
-    readonly FlowLayoutPanel body = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(16), BackColor = Bg };
+    readonly FlowLayoutPanel root = new() { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0), BackColor = Bg };
+    FlowLayoutPanel body = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = P(16, 16, 16, 16), BackColor = Bg };
     readonly Dictionary<int, Button> inputButtons = new();
     readonly Label status = new() { AutoSize = true, ForeColor = Text2, Font = new Font("Segoe UI", 8.5f) };
     TrackBar bright, contrast, volume;
@@ -75,7 +88,7 @@ sealed class PanelForm : Form
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
         BackColor = Bg; ForeColor = Text1; Font = new Font("Segoe UI", 9.5f);
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink; StartPosition = FormStartPosition.Manual;
-        Controls.Add(body);
+        Controls.Add(root); root.Controls.Add(body);
         Deactivate += (_, _) => Hide();
 
         var title = new Label { Text = "PG42UQ", Font = new Font("Segoe UI Semibold", 13f), AutoSize = true, ForeColor = Text1 };
@@ -83,12 +96,12 @@ sealed class PanelForm : Form
         body.Controls.Add(status);
 
         body.Controls.Add(Section("Profiles"));
-        profileGrid = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(340, 0), Margin = new Padding(0) };
+        profileGrid = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(S(340), 0), Margin = new Padding(0) };
         body.Controls.Add(profileGrid);
         BuildProfileButtons();
 
         body.Controls.Add(Section("Input"));
-        var grid = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(340, 0), Margin = new Padding(0) };
+        var grid = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(S(340), 0), Margin = new Padding(0) };
         foreach (var (code, port) in Inputs)
         {
             string name = Cfg.NameFor(code, port);
@@ -131,22 +144,153 @@ sealed class PanelForm : Form
         var timerVals = new uint[] { 0x00, 0x1E, 0x28, 0x32, 0x3C, 0x5A };
         timer = Combo("Timer", new[] { "Off", "30 min", "40 min", "50 min", "60 min", "90 min" }, i => Ddc.Set(0xEE, timerVals[i]));
 
+        // Second column: automatic behaviour, OLED care, map settings, Deskflow.
+        body = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = P(8, 16, 16, 16), BackColor = Bg };
+        root.Controls.Add(body);
+        BuildAutoSection();
+        BuildOledSection();
+        body.Controls.Add(Section("Monitor menu"));
+        var mapBtn = MakeButton("Map settings…", 160, 32);
+        mapBtn.Click += (_, _) => new MapperForm().Show();
+        body.Controls.Add(mapBtn);
+        body.Controls.Add(new Label { Text = "Find out what the monitor's unnamed options do. Read only.", AutoSize = true, ForeColor = Text2, MaximumSize = new Size(S(330), 0), Font = new Font("Segoe UI", 8.5f) });
+
         if (!Cfg.DeskflowReady) return;   // the sharing section only appears when settings.json points at Deskflow
         body.Controls.Add(Section("Keyboard and mouse sharing (Deskflow)"));
         var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
-        deskflowLbl = new Label { AutoSize = true, ForeColor = Text2, Margin = new Padding(0, 8, 12, 0) };
+        deskflowLbl = new Label { AutoSize = true, ForeColor = Text2, Margin = P(0, 8, 12, 0) };
         deskflowBtn = MakeButton("", 110, 30);
         deskflowBtn.Click += (_, _) => ToggleDeskflow();
         row.Controls.Add(deskflowLbl); row.Controls.Add(deskflowBtn);
         body.Controls.Add(row);
-        body.Controls.Add(new Label { Text = "Moving the mouse off the screen edge switches the monitor input.", AutoSize = true, ForeColor = Text2, MaximumSize = new Size(330, 0), Font = new Font("Segoe UI", 8.5f) });
+        body.Controls.Add(new Label { Text = "Moving the mouse off the screen edge switches the monitor input.", AutoSize = true, ForeColor = Text2, MaximumSize = new Size(S(330), 0), Font = new Font("Segoe UI", 8.5f) });
+    }
+
+    CheckBox appOn, dimOn; FlowLayoutPanel ruleList; ComboBox defaultProf, dimAfter, dimTo; Label cleanLbl, noteLbl; Button cleanBtn;
+    static readonly int[] DimAfterVals = { 2, 5, 10, 15, 30 }, DimToVals = { 0, 10, 20, 30 };
+    int? panelHours;
+
+    void BuildAutoSection()
+    {
+        var st = Engine.State;
+        body.Controls.Add(Section("Profile per app"));
+        appOn = new CheckBox { Text = "Switch profile when these apps run", AutoSize = true, ForeColor = Text1, Checked = st.AppRulesOn };
+        appOn.CheckedChanged += (_, _) => { st.AppRulesOn = appOn.Checked; st.Save(); };
+        body.Controls.Add(appOn);
+        ruleList = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = P(0, 4, 0, 0) };
+        body.Controls.Add(ruleList);
+        var add = MakeButton("+ Add app", 120, 30); add.ForeColor = Text2;
+        add.Click += (_, _) => AddAppMenu().Show(add, new Point(0, add.Height));
+        body.Controls.Add(add);
+        var names = new[] { "(leave as is)" }.Concat(profiles.Select(p => p.Name)).ToArray();
+        defaultProf = Combo("Otherwise", names, i => { st.DefaultProfile = i == 0 ? "" : names[i]; st.Save(); return true; }, quiet: true);
+        defaultProf.SelectedIndex = Math.Max(0, Array.IndexOf(names, st.DefaultProfile == "" ? "(leave as is)" : st.DefaultProfile));
+        BuildRules();
+    }
+
+    void BuildRules()
+    {
+        ruleList.SuspendLayout(); ruleList.Controls.Clear();
+        var st = Engine.State;
+        if (st.Rules.Count == 0) ruleList.Controls.Add(new Label { Text = "No apps yet.", AutoSize = true, ForeColor = Text2 });
+        foreach (var r in st.Rules)
+        {
+            var rule = r;
+            var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+            row.Controls.Add(new Label { Text = $"{Auto.Label(rule)}  →  {rule.Profile}", AutoSize = true, MinimumSize = new Size(S(250), 0), ForeColor = Text1, Margin = P(0, 6, 0, 0) });
+            var x = MakeButton("×", 30, 28); x.Margin = P(4, 0, 0, 4);
+            x.Click += (_, _) => { st.Rules.Remove(rule); st.Save(); BuildRules(); };
+            row.Controls.Add(x);
+            ruleList.Controls.Add(row);
+        }
+        ruleList.ResumeLayout();
+    }
+
+    ContextMenuStrip AddAppMenu()
+    {
+        var m = new ContextMenuStrip();
+        void Item(string label, string match)
+        {
+            var it = new ToolStripMenuItem(label);
+            foreach (var p in Profiles.Load())
+            {
+                var prof = p.Name;
+                it.DropDownItems.Add(prof, null, (_, _) =>
+                {
+                    var st = Engine.State;
+                    st.Rules.RemoveAll(r => r.Match.Equals(match, StringComparison.OrdinalIgnoreCase));
+                    st.Rules.Add(new AppRule { Match = match, Profile = prof }); st.Save(); BuildRules();
+                });
+            }
+            m.Items.Add(it);
+        }
+        Item("Any Steam game", "steam");
+        m.Items.Add(new ToolStripSeparator());
+        var apps = Process.GetProcesses().Where(p => { try { return p.MainWindowHandle != IntPtr.Zero && p.MainWindowTitle != ""; } catch { return false; } })
+            .Select(p => p.ProcessName).Where(n => !n.Equals("PanelPilot", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase);
+        foreach (var n in apps) Item(n, n);
+        return m;
+    }
+
+    void BuildOledSection()
+    {
+        var st = Engine.State;
+        body.Controls.Add(Section("OLED care"));
+        dimOn = new CheckBox { Text = "Dim when I'm away", AutoSize = true, ForeColor = Text1, Checked = st.DimOn };
+        dimOn.CheckedChanged += (_, _) => { st.DimOn = dimOn.Checked; st.Save(); };
+        body.Controls.Add(dimOn);
+        dimAfter = Combo("After", DimAfterVals.Select(v => $"{v} min").ToArray(), i => { st.DimAfterMin = DimAfterVals[i]; st.Save(); return true; }, quiet: true);
+        dimAfter.SelectedIndex = Math.Max(0, Array.IndexOf(DimAfterVals, st.DimAfterMin));
+        dimTo = Combo("Dim to", DimToVals.Select(v => $"brightness {v}").ToArray(), i => { st.DimTo = DimToVals[i]; st.Save(); return true; }, quiet: true);
+        dimTo.SelectedIndex = Math.Max(0, Array.IndexOf(DimToVals, st.DimTo));
+        body.Controls.Add(new Label { Text = "Not while a profile-per-app app runs, a full-screen game or video is in front, or the monitor shows the Mac.", AutoSize = true, ForeColor = Text2, MaximumSize = new Size(S(330), 0), Font = new Font("Segoe UI", 8.5f) });
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = P(0, 10, 0, 0) };
+        cleanLbl = new Label { AutoSize = true, ForeColor = Text1, MaximumSize = new Size(S(230), 0), Margin = P(0, 6, 8, 0), Text = "Pixel cleaning: reading…" };
+        cleanBtn = MakeButton("I ran it", 90, 30);
+        cleanBtn.Click += (_, _) => { if (panelHours is int h) { st.LastCleanHours = h; st.Save(); UpdateClean(); } };
+        row.Controls.Add(cleanLbl); row.Controls.Add(cleanBtn);
+        body.Controls.Add(row);
+        noteLbl = new Label { AutoSize = true, ForeColor = Text2, MaximumSize = new Size(S(330), 0), Font = new Font("Segoe UI", 8.5f), Margin = P(0, 8, 0, 0) };
+        body.Controls.Add(noteLbl);
+    }
+
+    void UpdateClean()
+    {
+        if (panelHours is not int h) return;
+        var st = Engine.State;
+        if (st.LastCleanHours is null) { st.LastCleanHours = h; st.Save(); }
+        int since = h - st.LastCleanHours.Value;
+        bool due = since >= st.CleanEvery;
+        cleanLbl.Text = due ? $"Pixel cleaning due: {since:N0} h since you last ran it. Start it from the monitor's menu." : $"Pixel cleaning: {since:N0} h since last (reminds at {st.CleanEvery:N0} h)";
+        cleanLbl.ForeColor = due ? Color.FromArgb(240, 190, 90) : Text1;
+    }
+
+    public void ShowNote(string note) { if (noteLbl is not null) noteLbl.Text = note; }
+
+    // PanelPilot.exe --snapshot out.png : draw the panel off screen (with live monitor values) and save it as an image.
+    // Lets a layout change be checked without putting a window in front of anyone.
+    bool snap;
+    protected override bool ShowWithoutActivation => snap;   // a snapshot never takes focus
+    public void Snapshot(string path)
+    {
+        snap = true; Location = new Point(-30000, -30000); Opacity = 0.01; Show(); Refresh_();
+        var t = new System.Windows.Forms.Timer { Interval = 3000 };
+        t.Tick += (_, _) =>
+        {
+            t.Stop(); Opacity = 1; if (!Visible) Show(); PerformLayout();
+            using var bmp = new Bitmap(Width, Height); DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+            bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            Application.Exit();
+        };
+        t.Start();
     }
 
     public void Toggle()
     {
         if (Visible) { Hide(); return; }
         var wa = Screen.PrimaryScreen.WorkingArea;
-        Show(); Location = new Point(wa.Right - Width - 12, wa.Bottom - Height - 12); Activate();
+        Show(); Location = new Point(wa.Right - Width - S(12), wa.Bottom - Height - S(12)); Activate();
         Refresh_();
     }
 
@@ -173,7 +317,7 @@ sealed class PanelForm : Form
                 gamma.SelectedIndex = v[0x72] is int g ? Array.IndexOf(GammaCodes, g) : -1;
                 string extra = "";
                 if (v[0xAE] is int hz && hz > 0) extra += $" · {hz / 100.0:0} Hz";
-                if (v[0xC0] is int hrs) extra += $" · panel {hrs:N0} h";
+                if (v[0xC0] is int hrs) { extra += $" · panel {hrs:N0} h"; panelHours = hrs; UpdateClean(); }
                 if (v[0x8D] is int m) mute.Checked = m == 1;
                 if (v[0xEC] is int ch) crosshair.SelectedIndex = ch >= 6 && ch <= 0x0B ? ch - 5 : 0;
                 if (v[0xF6] is int f && f <= 2) fps.SelectedIndex = f;
@@ -202,6 +346,7 @@ sealed class PanelForm : Form
             b.Click += (_, _) =>
             {
                 status.Text = $"Applying {prof.Name}…";
+                Engine.NoteManual(prof.Name);
                 Task.Run(() =>
                 {
                     var (ok, tried) = Profiles.Apply(prof);
@@ -249,11 +394,11 @@ sealed class PanelForm : Form
         });
     }
 
-    Label Section(string text) => new() { Text = text, AutoSize = true, ForeColor = Text2, Margin = new Padding(0, 14, 0, 6) };
+    Label Section(string text) => new() { Text = text, AutoSize = true, ForeColor = Text2, Margin = P(0, 14, 0, 6) };
 
     Button MakeButton(string text, int w, int h)
     {
-        var b = new Button { Text = text, Width = w, Height = h, FlatStyle = FlatStyle.Flat, BackColor = Card, ForeColor = Text1, Margin = new Padding(0, 0, 8, 8) };
+        var b = new Button { Text = text, Width = S(w), Height = S(h), FlatStyle = FlatStyle.Flat, BackColor = Card, ForeColor = Text1, Margin = P(0, 0, 8, 8) };
         b.FlatAppearance.BorderColor = Line;
         return b;
     }
@@ -261,9 +406,9 @@ sealed class PanelForm : Form
     (TrackBar, Label) Slider(string name, byte code)
     {
         var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
-        var lbl = new Label { Text = name, Width = 80, ForeColor = Text1, Margin = new Padding(0, 8, 0, 0) };
-        var tb = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, Width = 200, BackColor = Bg };
-        var val = new Label { Width = 36, ForeColor = Text1, Margin = new Padding(4, 8, 0, 0), TextAlign = ContentAlignment.TopRight };
+        var lbl = new Label { Text = name, AutoSize = true, MinimumSize = new Size(S(84), 0), ForeColor = Text1, Margin = P(0, 4, 0, 0) };
+        var tb = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = S(200), Height = S(28), BackColor = Bg };
+        var val = new Label { AutoSize = true, MinimumSize = new Size(S(36), 0), ForeColor = Text1, Margin = P(4, 4, 0, 0), TextAlign = ContentAlignment.TopRight };
         var debounce = new System.Windows.Forms.Timer { Interval = 150 };
         debounce.Tick += (_, _) => { debounce.Stop(); uint v = (uint)tb.Value; Run(() => Ddc.Set(code, v)); };
         tb.ValueChanged += (_, _) => { val.Text = tb.Value.ToString(); if (!loading) { debounce.Stop(); debounce.Start(); } };
@@ -272,17 +417,21 @@ sealed class PanelForm : Form
         return (tb, val);
     }
 
-    ComboBox Combo(string name, string[] items, Func<int, bool> apply)
+    ComboBox Combo(string name, string[] items, Func<int, bool> apply, bool quiet = false)
     {
-        var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 4) };
-        var lbl = new Label { Text = name, Width = 100, ForeColor = Text1, Margin = new Padding(0, 6, 0, 0) };
-        var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140, BackColor = Card, ForeColor = Text1, FlatStyle = FlatStyle.Flat };
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = P(0, 0, 0, 4) };
+        var lbl = new Label { Text = name, AutoSize = true, MinimumSize = new Size(S(100), 0), ForeColor = Text1, Margin = P(0, 6, 0, 0) };
+        var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(140), BackColor = Card, ForeColor = Text1, FlatStyle = FlatStyle.Flat };
+        cb.HandleCreated += (_, _) => SetWindowTheme(cb.Handle, "DarkMode_CFD", null);   // dark box on Windows 11
         cb.Items.AddRange(items); cb.SelectedIndex = 0;
-        cb.SelectedIndexChanged += (_, _) => { if (!loading) { int i = cb.SelectedIndex; Run(() => apply(i)); } };
+        cb.SelectedIndexChanged += (_, _) => { if (loading || cb.SelectedIndex < 0) return; int i = cb.SelectedIndex; if (quiet) apply(i); else Run(() => apply(i)); };
         row.Controls.Add(lbl); row.Controls.Add(cb);
         body.Controls.Add(row);
         return cb;
     }
+
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
 
     static bool DeskflowRunning() => Process.GetProcessesByName("deskflow-core").Length > 0;
 

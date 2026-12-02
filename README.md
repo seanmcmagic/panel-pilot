@@ -11,9 +11,16 @@ A small Windows tray app for the **ASUS ROG Swift PG42UQ** monitor. It changes t
 - **GamePlus:** crosshair, FPS counter and timer.
 - **Deskflow switch (optional):** turns keyboard and mouse sharing on or off. With Deskflow's enter/exit commands, the monitor input follows the mouse between two computers.
 
+- **Profile per app:** pick apps from what's running (or "Any Steam game") and give each a profile. When none of them runs, it goes back to the profile under "Otherwise". Nothing changes while the monitor shows another input.
+- **OLED care:** dims the panel after a few idle minutes and puts the brightness back when you return. It skips this while a profile-per-app app runs, while a full-screen game or video is in front, or while the monitor shows another input. It also counts panel hours since you last ran pixel cleaning and reminds you at 1,000 h (start pixel cleaning from the monitor's own menu; the app can't).
+- **Map settings:** a read-only window that shows which of the monitor's unnamed codes moves when you change an option in its own menu, and saves the names you give them to `%APPDATA%\PanelPilotcp-map.json`.
+- **Mac menu-bar switch** (`mac/`): "Switch to PC" and the profiles from the Mac's menu bar, through BetterDisplay's command line over the Mac's HDMI cable. Build with `sh mac/build.sh` on the Mac; copy `profiles.json` to `~/Library/Application Support/PanelPilot/`.
+
 Left-click the tray icon to open the panel. Right-click it to switch inputs and profiles.
 
 To apply a profile from a shortcut or scheduled task, run `PanelPilot.exe --apply "Night"`. The monitor's readback goes to `%TEMP%\PanelPilot-apply.txt`.
+
+For testing: `--snapshot out.png` and `--snapmap out.png` draw the panel or the map window off screen; `--tick 30` runs the automatic engine for 30 seconds and logs to `%TEMP%\PanelPilot-auto.txt`.
 
 ## Requirements
 
